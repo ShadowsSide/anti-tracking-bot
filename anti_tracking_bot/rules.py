@@ -92,6 +92,18 @@ def _douyin_share(parts: SplitResult) -> str | None:
     return f"https://www.douyin.com/{kind}/{m.group(2)}"
 
 
+_XIAOHEIHE_LINK_ID = re.compile(r"^[0-9a-z]+$", re.I)
+
+
+def _xiaoheihe_share(parts: SplitResult) -> str | None:
+    """App 分享的 api.xiaoheihe.cn/.../web/share?link_id=X 会 302 到帖子页，这里直接改写，不发请求。"""
+    params = {k.lower(): v for k, v in parse_qsl(parts.query)}
+    link_id = params.get("link_id", "")
+    if not _XIAOHEIHE_LINK_ID.match(link_id):
+        return None
+    return f"https://www.xiaoheihe.cn/app/bbs/link/{link_id}"
+
+
 _BILIBILI_APP_VIDEO = re.compile(r"^bilibili://video/(\d+)")
 
 
@@ -193,6 +205,14 @@ SITE_RULES = (
         remove=_set("appuid", "apptime", "share_id", "author_share", "exsource",
                     "shareredid", "app_platform", "app_version", "wechatwid",
                     "wechatorigin", "sourceuserid", "ignoreengage"),
+    ),
+    # ---- 小黑盒 ----
+    SiteRule(("api.xiaoheihe.cn",), path=re.compile(r"^/v3/bbs/app/api/web/share/?$"), rewrite=_xiaoheihe_share),
+    SiteRule(("xiaoheihe.cn",), path=re.compile(r"^/app/bbs/link/"), keep=frozenset()),
+    SiteRule(
+        ("xiaoheihe.cn",),
+        remove=_set("h_camp", "h_src", "h_session_id", "new_post_share_style", "new_post_share_style_v2",
+                    "share_style", "post_share_style", "share_strategy", "share_app_id"),
     ),
     # ---- 微博 / 知乎 ----
     SiteRule(

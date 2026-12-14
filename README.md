@@ -10,8 +10,8 @@
 ## 功能
 
 - **展开短链**：b23.tv、v.douyin.com、xhslink.com、m.tb.cn、3.cn、t.cn、t.co、bit.ly、amzn.to、vm.tiktok.com、reddit `/s/` 分享链接等（完整列表见 `rules.py` 的 `SHORTENER_HOSTS`）。支持 3xx 跳转，也支持淘宝那种 HTML/JS 跳转。
-- **去除参数**：通用的 `utm_*`、`fbclid`、`gclid`、`spm` 等，加上各站点专属规则（B 站、YouTube、X、抖音、TikTok、小红书、微博、知乎、公众号、网易云、淘宝、京东、拼多多、Amazon、Spotify、Reddit、LinkedIn…）。
-- **规范化**：Amazon 简化为 `/dp/ASIN`，抖音 `iesdouyin.com/share/video/ID` 转为 `douyin.com/video/ID`。
+- **去除参数**：通用的 `utm_*`、`fbclid`、`gclid`、`spm` 等，加上各站点专属规则（B 站、YouTube、X、抖音、TikTok、小红书、小黑盒、微博、知乎、公众号、网易云、淘宝、京东、拼多多、Amazon、Spotify、Reddit、LinkedIn…）。
+- **规范化**：Amazon 简化为 `/dp/ASIN`，抖音 `iesdouyin.com/share/video/ID` 转为 `douyin.com/video/ID`，小黑盒 App 分享的 `api.xiaoheihe.cn/…/web/share?link_id=ID` 转为 `www.xiaoheihe.cn/app/bbs/link/ID`。
 - **ClearURLs 兜底**：`rules.py` 没覆盖的站点，自动用 [ClearURLs 规则库](https://github.com/ClearURLs/Rules)（约 200 个站点）清理。
 - **哔哩哔哩增强**：识别消息里的裸 av/BV/cv 号（如 `看这个BV1xx411c7mD`）并转成链接；解析 b23 短链跳到的 `d.bilibili.com`“下载 App”页，取出真实视频；BV 号链接统一转成 av 号链接（如 `/video/BV1Nt4y1D7pW` → `/video/av626524324`）。
 - **跳转页解包**：`google.com/url?q=`、`link.zhihu.com?target=`、`l.facebook.com` 等直接取出目标地址。
