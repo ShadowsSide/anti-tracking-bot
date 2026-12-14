@@ -29,7 +29,21 @@
 
 镜像是公开的，不用登录 GHCR 就能拉取。
 
-在服务器上准备 `compose.yaml` 和 `.env`（从 [.env.example](.env.example) 复制，填入 `BOT_TOKEN`），然后：
+在服务器上建一个目录，下载 `compose.yaml`，再把 [.env.example](.env.example) 下载成 `.env`：
+
+```bash
+mkdir -p ~/anti-tracking-bot && cd ~/anti-tracking-bot
+```
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/ShadowsSide/anti-tracking-bot/main/compose.yaml
+```
+
+```bash
+curl -fsSL -o .env https://raw.githubusercontent.com/ShadowsSide/anti-tracking-bot/main/.env.example && chmod 600 .env
+```
+
+把 `.env` 里的 `BOT_TOKEN` 换成 @BotFather 给的 token，然后启动：
 
 ```bash
 docker compose pull && docker compose up -d
