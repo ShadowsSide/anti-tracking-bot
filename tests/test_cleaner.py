@@ -40,6 +40,29 @@ from anti_tracking_bot.cleaner import clean_url
             "https://www.xiaohongshu.com/discovery/item/abc?app_platform=ios&xsec_token=TOK&xsec_source=app_share&share_id=1",
             "https://www.xiaohongshu.com/discovery/item/abc?xsec_token=TOK&xsec_source=app_share",
         ),
+        # 小黑盒：分享链接改写成帖子页，帖子页去掉全部参数，其他页面只删追踪参数
+        (
+            "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_session_id=abc&h_src=YXBwX3NoYXJl"
+            "&link_id=9b8372ceeb45&new_post_share_style_v2=1",
+            "https://www.xiaoheihe.cn/app/bbs/link/9b8372ceeb45",
+        ),
+        (
+            "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=103973664",
+            "https://www.xiaoheihe.cn/app/bbs/link/103973664",
+        ),
+        (
+            "https://www.xiaoheihe.cn/app/bbs/link/57b172affdbc?h_camp=link&h_src=YXBwX3NoYXJl&share_channel=3",
+            "https://www.xiaoheihe.cn/app/bbs/link/57b172affdbc",
+        ),
+        (
+            "https://api.xiaoheihe.cn/game/share_game_detail?appid=730&game_type=pc&h_src=YXBwX3NoYXJl&share_app_id=1",
+            "https://api.xiaoheihe.cn/game/share_game_detail?appid=730&game_type=pc",
+        ),
+        # link_id 不合法时不改写，只删追踪参数
+        (
+            "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=a/b&h_src=x",
+            "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=a/b",
+        ),
         # 电商
         (
             "https://item.taobao.com/item.htm?id=123&spm=a&ali_trackid=x&sku_properties=1",
@@ -72,3 +95,8 @@ def test_clean_url(raw, expected):
 def test_idempotent():
     url = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
     assert clean_url(clean_url(url)) == url
+
+
+def test_idempotent_xiaoheihe():
+    once = clean_url("https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_src=YXBwX3NoYXJl&link_id=57b172affdbc")
+    assert clean_url(once) == once
