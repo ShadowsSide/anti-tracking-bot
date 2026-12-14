@@ -1,0 +1,38 @@
+name: 功能建议 / Feature request
+description: 支持新站点、新短链，或改进现有功能 / Support a new site or shortener, or improve something
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型 / Kind
+      options:
+        - 新站点的追踪参数 / Tracking parameters of a new site
+        - 新的短链域名 / A new shortener domain
+        - 其他功能 / Other feature
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: 示例链接 / Example links
+      description: 原始链接和清理后应得到的链接（不要用带个人信息的链接）/ The original link and what it should become (no links with personal data)
+      placeholder: |
+        原始 / Original: https://example.com/item/123?id=123&utm_source=share&spm=abc
+        期望 / Expected: https://example.com/item/123?id=123
+      render: text
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望的做法 / Proposed behavior
+      description: 哪些参数要保留或去掉、新的命令或配置项长什么样 / Which parameters to keep or remove, or what a new command or setting would look like
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他 / Anything else
+      description: 参考资料，比如 ClearURLs 里的规则 / References, such as the matching ClearURLs rule

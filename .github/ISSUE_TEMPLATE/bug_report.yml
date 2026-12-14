@@ -1,0 +1,96 @@
+name: 问题反馈 / Bug report
+description: 链接没清干净、清错了、报错或起不来 / A link isn't cleaned (or is broken), errors, or the bot won't start
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **不要贴 `BOT_TOKEN`、`.env` 全文，也不要贴带个人信息的链接**（换成同一站点的公开链接即可复现时，请用公开链接）。
+        **Don't paste `BOT_TOKEN`, your whole `.env`, or links containing personal data** (use a public link from the same site if it reproduces the problem).
+
+  - type: textarea
+    id: input
+    attributes:
+      label: 发给 bot 的链接 / Link sent to the bot
+      placeholder: https://b23.tv/AbCdEf
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: bot 的回复 / What the bot replied
+      description: 回复的链接或报错；没有回复也请说明 / The returned link or error; say so if it didn't reply
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的结果 / Expected result
+      description: 应该保留或去掉哪些参数，或者应该展开到哪里 / Which parameters should be kept or removed, or where the link should resolve to
+    validations:
+      required: true
+
+  - type: dropdown
+    id: chat
+    attributes:
+      label: 在哪里发的 / Where
+      options:
+        - 私聊 / Private chat
+        - 群组（自动清理）/ Group (auto clean)
+        - 不适用（启动或运行出错）/ N/A (startup or runtime error)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Version
+      description: 启动日志里的版本号，或镜像标签（`.env` 里的 `ANTI_TRACKING_BOT_IMAGE`，没设置就是 `latest`）/ Version from the startup log, or the image tag
+      placeholder: "v0.1.0 / latest / dev / 6b3f7b0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: 运行方式 / How you run it
+      options:
+        - Docker Compose + 官方镜像 / official image
+        - Docker Compose + 自己构建 / self-built image
+        - 直接运行 Python / plain Python
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / Logs
+      description: |
+        `docker compose logs --tail 200 bot` 里出问题前后的部分。
+        The lines around the problem from `docker compose logs --tail 200 bot`.
+      render: text
+
+  - type: textarea
+    id: config
+    attributes:
+      label: 相关配置 / Relevant settings
+      description: 和问题有关的配置项（去掉 token）/ Settings related to the problem (without the token)
+      placeholder: |
+        RESOLVE_ALL=false
+        GROUP_AUTO_CLEAN=true
+        CLEARURLS=true
+      render: ini
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认 / Checklist
+      options:
+        - label: 已搜索过现有的 issue，没有重复 / I searched existing issues and this isn't a duplicate
+          required: true
+        - label: 链接、日志和配置里已删掉 token 和个人信息 / I removed the token and personal data from links, logs and settings
+          required: true

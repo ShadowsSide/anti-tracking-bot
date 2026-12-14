@@ -1,0 +1,74 @@
+import pytest
+
+from anti_tracking_bot.cleaner import clean_url
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        # 通用参数
+        ("https://example.com/a?utm_source=x&utm_medium=y&id=1", "https://example.com/a?id=1"),
+        ("https://example.com/?fbclid=abc", "https://example.com/"),
+        ("https://example.com/a?id=1&gclid=z#sec", "https://example.com/a?id=1#sec"),
+        ("https://example.com/a#utm_source=x", "https://example.com/a"),
+        ("example.com/a?spm=1.2.3", "https://example.com/a"),
+        # 不误删功能参数
+        ("https://github.com/o/r/blob/main/f.py?ref=dev", "https://github.com/o/r/blob/main/f.py?ref=dev"),
+        ("https://example.com/s?q=a%20b&page=2", "https://example.com/s?q=a%20b&page=2"),
+        ("https://music.163.com/#/song?id=1", "https://music.163.com/#/song?id=1"),
+        # 哔哩哔哩
+        (
+            "https://www.bilibili.com/video/BV1xx411c7mD/?share_source=copy_web&vd_source=abc&p=2&t=30",
+            "https://www.bilibili.com/video/BV1xx411c7mD/?p=2&t=30",
+        ),
+        ("https://space.bilibili.com/123?spm_id_from=333.1&from=search", "https://space.bilibili.com/123"),
+        # YouTube / X
+        ("https://youtu.be/dQw4w9WgXcQ?si=abcdef&t=42", "https://youtu.be/dQw4w9WgXcQ?t=42"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygU&feature=share", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+        ("https://x.com/user/status/123?s=46&t=AbCdEf", "https://x.com/user/status/123"),
+        # 抖音 / TikTok
+        (
+            "https://www.iesdouyin.com/share/video/7300000000000000000/?region=CN&mid=1&u_code=x",
+            "https://www.douyin.com/video/7300000000000000000",
+        ),
+        (
+            "https://www.tiktok.com/@user/video/123?is_from_webapp=1&sender_device=pc",
+            "https://www.tiktok.com/@user/video/123",
+        ),
+        # 小红书保留 xsec_token
+        (
+            "https://www.xiaohongshu.com/discovery/item/abc?app_platform=ios&xsec_token=TOK&xsec_source=app_share&share_id=1",
+            "https://www.xiaohongshu.com/discovery/item/abc?xsec_token=TOK&xsec_source=app_share",
+        ),
+        # 电商
+        (
+            "https://item.taobao.com/item.htm?id=123&spm=a&ali_trackid=x&sku_properties=1",
+            "https://item.taobao.com/item.htm?id=123",
+        ),
+        ("https://item.jd.com/100012043978.html?cu=true&utm_term=x", "https://item.jd.com/100012043978.html"),
+        (
+            "https://www.amazon.com/Some-Product-Name/dp/B08N5WRWNW/ref=sr_1_1?crid=X&keywords=y",
+            "https://www.amazon.com/dp/B08N5WRWNW",
+        ),
+        # 微信
+        (
+            "https://mp.weixin.qq.com/s?__biz=MzA&mid=1&idx=1&sn=abc&chksm=zz&scene=21",
+            "https://mp.weixin.qq.com/s?__biz=MzA&mid=1&idx=1&sn=abc",
+        ),
+        # 跳转页解包
+        (
+            "https://www.google.com/url?q=https://example.com/p%3Futm_source%3Dg%26a%3D1&sa=D",
+            "https://example.com/p?a=1",
+        ),
+        ("https://link.zhihu.com/?target=https%3A//example.com/x", "https://example.com/x"),
+        # 非 http 原样返回
+        ("tg://resolve?domain=x", "tg://resolve?domain=x"),
+    ],
+)
+def test_clean_url(raw, expected):
+    assert clean_url(raw) == expected
+
+
+def test_idempotent():
+    url = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
+    assert clean_url(clean_url(url)) == url
