@@ -12,6 +12,7 @@ import httpx
 from dotenv import load_dotenv
 from telegram import (
     BotCommand,
+    Chat,
     InlineQueryResultArticle,
     InputTextMessageContent,
     LinkPreviewOptions,
@@ -41,7 +42,18 @@ log = logging.getLogger(__name__)
 MAX_LINKS = 10
 MAX_MESSAGE_LEN = 4000
 CLEARURLS_REFRESH_SECONDS = 24 * 3600
+# 展开短链的总时限：消息回复 15 秒；inline 查询要在 Telegram 的应答期限内回答，只给 8 秒
+MESSAGE_RESOLVE_TIMEOUT = 15.0
+INLINE_RESOLVE_TIMEOUT = 8.0
+# 同时处理的更新数：一条消息在等慢短链时，不挡住其他用户
+CONCURRENT_UPDATES = 8
+# 只向 Telegram 要用得到的更新类型
+ALLOWED_UPDATES = [Update.MESSAGE, Update.INLINE_QUERY]
 URL_RE = re.compile(r"https?://[^\s<>\"'，。！？、；）】》]+", re.I)
+# 纯文本里链接后面紧跟的英文标点（句号、逗号、右括号等）不算链接的一部分
+_TRAILING_PUNCT = ".,;:!?'\""
+_CLOSING = {")": "(", "]": "[", "}": "{"}
+ERROR_TEXT = "⚠️ 处理时出错了，请稍后再试"
 
 HELP_TEXT = (
     "把带追踪参数的链接发给我，我会：\n"
@@ -87,8 +99,27 @@ def extract_urls(message: Message | None, *, bare_ids: bool = True) -> list[str]
     return _dedupe(found)
 
 
+def _trim_url(url: str) -> str:
+    """去掉纯文本链接末尾的标点；右括号只在没有配对的左括号时去掉（维基百科的链接常带括号）。"""
+    while url:
+        last = url[-1]
+        if last in _TRAILING_PUNCT:
+            url = url[:-1]
+        elif last in _CLOSING and url.count(_CLOSING[last]) < url.count(last):
+            url = url[:-1]
+        else:
+            break
+    return url
+
+
 def extract_urls_from_text(text: str) -> list[str]:
-    return _dedupe(URL_RE.findall(text or "") + find_bare_ids(text))
+    urls = [u for u in (_trim_url(m) for m in URL_RE.findall(text or "")) if u]
+    return _dedupe(urls + find_bare_ids(text))
+
+
+def _utf16_len(text: str) -> int:
+    # Telegram 按 UTF-16 码元计算消息长度
+    return len(text.encode("utf-16-le")) // 2
 
 
 def format_results(results: list[LinkResult]) -> str:
@@ -100,11 +131,22 @@ def format_results(results: list[LinkResult]) -> str:
     if not any(r.changed for r in results):
         lines.append("\n✅ 未发现追踪参数")
     text = "\n".join(lines)
-    return text if len(text) <= MAX_MESSAGE_LEN else text[:MAX_MESSAGE_LEN] + "…"
+    if _utf16_len(text) <= MAX_MESSAGE_LEN:
+        return text
+    # 太长时按整行截断，不把链接从中间切断
+    kept: list[str] = []
+    for line in lines:
+        if _utf16_len("\n".join([*kept, line, "…"])) > MAX_MESSAGE_LEN:
+            break
+        kept.append(line)
+    if not kept:  # 单个链接就超长，只能硬截
+        return text[: MAX_MESSAGE_LEN // 2] + "…"
+    return "\n".join([*kept, "…（太长，后面的链接没有显示）"])
 
 
-async def _process(urls: list[str], context: ContextTypes.DEFAULT_TYPE) -> list[LinkResult]:
-    return await process_links(urls, context.application.bot_data["resolver"])
+async def _process(urls: list[str], context: ContextTypes.DEFAULT_TYPE,
+                   timeout: float = MESSAGE_RESOLVE_TIMEOUT) -> list[LinkResult]:
+    return await process_links(urls, context.application.bot_data["resolver"], timeout)
 
 
 async def _reply(message: Message, urls: list[str], context: ContextTypes.DEFAULT_TYPE,
@@ -153,7 +195,16 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not urls:
         await query.answer([], cache_time=5, is_personal=True)
         return
-    results = await _process(urls, context)
+    results = await _process(urls, context, INLINE_RESOLVE_TIMEOUT)
+    await query.answer(inline_articles(results), cache_time=30, is_personal=True)
+
+
+def inline_articles(results: list[LinkResult]) -> list[InlineQueryResultArticle]:
+    """inline 结果。按清理后的链接去重：结果 ID 重复时 Telegram 会拒绝整个回答。"""
+    unique: dict[str, LinkResult] = {}
+    for r in results:
+        unique.setdefault(r.cleaned, r)
+    results = list(unique.values())
     articles = [
         InlineQueryResultArticle(
             id=hashlib.sha1(r.cleaned.encode()).hexdigest(),
@@ -171,11 +222,21 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             description=joined.replace("\n", " "),
             input_message_content=InputTextMessageContent(joined),
         ))
-    await query.answer(articles, cache_time=30, is_personal=True)
+    return articles
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     log.error("Unhandled error", exc_info=context.error)
+    # 私聊和命令告诉用户出错了；群组自动清理是用户没主动要求的，出错不回复
+    if not isinstance(update, Update) or update.effective_message is None:
+        return
+    message = update.effective_message
+    if message.chat.type != Chat.PRIVATE and not (message.text or "").startswith("/"):
+        return
+    try:
+        await message.reply_text(ERROR_TEXT, do_quote=True)
+    except Exception:
+        log.warning("Cannot send error reply", exc_info=True)
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -243,38 +304,57 @@ def build_application(token: str, api_url: str | None = None) -> Application:
         if resolver:
             await resolver.aclose()
 
-    builder = Application.builder().token(token).post_init(post_init).post_shutdown(post_shutdown)
+    builder = (
+        Application.builder()
+        .token(token)
+        .concurrent_updates(CONCURRENT_UPDATES)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+    )
     if api_url:
         builder = builder.base_url(api_url)
     app = builder.build()
-    app.add_handler(CommandHandler(["start", "help"], start))
-    app.add_handler(CommandHandler("clean", clean_command))
+    # 只处理新消息：编辑过的消息不再回复一次（群组自动清理时每次编辑都会刷屏）
+    new = filters.UpdateType.MESSAGE
+    app.add_handler(CommandHandler(["start", "help"], start, filters=new))
+    app.add_handler(CommandHandler("clean", clean_command, filters=new))
     app.add_handler(MessageHandler(
-        filters.ChatType.PRIVATE & (_URL_FILTER | filters.Regex(BARE_ID_RE) | filters.CaptionRegex(BARE_ID_RE)),
+        new & filters.ChatType.PRIVATE
+        & (_URL_FILTER | filters.Regex(BARE_ID_RE) | filters.CaptionRegex(BARE_ID_RE)),
         on_private_message,
     ))
     if group_auto:
-        app.add_handler(MessageHandler(filters.ChatType.GROUPS & _URL_FILTER, on_group_message))
+        app.add_handler(MessageHandler(new & filters.ChatType.GROUPS & _URL_FILTER, on_group_message))
     app.add_handler(InlineQueryHandler(inline_query))
     app.add_error_handler(on_error)
     return app
 
 
+class RedactingFormatter(logging.Formatter):
+    """把格式化后的整行日志（含异常堆栈）里的 token 换掉。
+    python-telegram-bot 在 DEBUG 级别会打印带 token 的 Bot API 地址。"""
+
+    def __init__(self, fmt: str, secret: str) -> None:
+        super().__init__(fmt)
+        self._secret = secret
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace(self._secret, "<BOT_TOKEN>")
+
+
 def main() -> None:
     load_dotenv()
-    logging.basicConfig(
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-    )
-    # httpx 的 INFO 日志会打印带 bot token 的请求地址
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-
     token = os.environ.get("BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("请在环境变量或 .env 中设置 BOT_TOKEN")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper())
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s", token))
+    # httpx 的 INFO 日志会打印请求地址（含 token）；格式化时也会替换，这里再少打一些无用日志
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     api_url = os.environ.get("TELEGRAM_API_URL", "").strip() or None
     log.info("anti-tracking-bot %s starting", version_string())
-    build_application(token, api_url).run_polling(allowed_updates=Update.ALL_TYPES)
+    build_application(token, api_url).run_polling(allowed_updates=ALLOWED_UPDATES)
 
 
 if __name__ == "__main__":

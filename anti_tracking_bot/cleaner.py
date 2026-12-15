@@ -61,7 +61,9 @@ def _clean_fragment(fragment: str) -> str:
     """处理形如 #utm_source=x&a=b 的片段；SPA 路由（含 /）和文本片段不动。"""
     if "=" not in fragment or "/" in fragment or fragment.startswith(":~:"):
         return fragment
-    return _filter_query(fragment.lstrip("?"), _is_global_tracker)
+    prefix = "?" if fragment.startswith("?") else ""
+    cleaned = _filter_query(fragment.removeprefix("?"), _is_global_tracker)
+    return prefix + cleaned if cleaned else ""
 
 
 def clean_url(url: str) -> str:

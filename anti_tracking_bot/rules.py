@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from re import Pattern
-from urllib.parse import SplitResult, parse_qsl
+from urllib.parse import SplitResult, parse_qsl, urlunsplit
 
 
 def _set(*names: str) -> frozenset:
@@ -119,6 +119,22 @@ def _bilibili_app_download(parts: SplitResult) -> str | None:
     return None
 
 
+_NETEASE_PAGES = r"(?:m/)?(?:song|playlist|album|artist|mv|dj|program|video)"
+_NETEASE_HASH_ROUTE = re.compile(rf"^(/{_NETEASE_PAGES}/?)\?(.*)$")
+
+
+def _netease_hash_route(parts: SplitResult) -> str | None:
+    """网页版的 music.163.com/#/song?id=X&userid=Y：参数在 # 后面，只保留 id。"""
+    m = _NETEASE_HASH_ROUTE.match(parts.fragment)
+    if not m:
+        return None
+    ids = [(k, v) for k, v in parse_qsl(m.group(2)) if k.lower() == "id"]
+    fragment = m.group(1) + (f"?id={ids[0][1]}" if ids else "")
+    if fragment == parts.fragment:
+        return None
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, fragment))
+
+
 AMAZON_DOMAINS = (
     "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es",
     "amazon.co.jp", "amazon.ca", "amazon.com.au", "amazon.in", "amazon.cn",
@@ -141,7 +157,8 @@ SITE_RULES = (
     SiteRule(("out.reddit.com",), unwrap=("url",)),
     # ---- 哔哩哔哩 ----
     SiteRule(("d.bilibili.com",), rewrite=_bilibili_app_download),
-    SiteRule(("bilibili.com",), path=re.compile(r"^/(video|bangumi/play)/"), keep=_set("p", "t")),
+    # t、start_progress 是播放进度，和 p（分 P）一样属于内容本身
+    SiteRule(("bilibili.com",), path=re.compile(r"^/(video|bangumi/play)/"), keep=_set("p", "t", "start_progress")),
     # 以下特殊页面的白名单参考自 tg-antibv-bot
     SiteRule(("mall.bilibili.com",), path=re.compile(r"^/detail\.html$"), keep=_set("itemsId")),
     SiteRule(("m.bilibili.com",), path=re.compile(r"^/topic-detail"), keep=_set("topic_id")),
@@ -228,11 +245,8 @@ SITE_RULES = (
     SiteRule(("mp.weixin.qq.com",), path=re.compile(r"^/s$"), keep=_set("__biz", "mid", "idx", "sn")),
     SiteRule(("mp.weixin.qq.com",), path=re.compile(r"^/s/"), keep=frozenset()),
     # ---- 网易云音乐 ----
-    SiteRule(
-        ("music.163.com",),
-        path=re.compile(r"^/(m/)?(song|playlist|album|artist|mv|dj|program|video)/?$"),
-        keep=_set("id"),
-    ),
+    SiteRule(("music.163.com",), path=re.compile(r"^/?$"), rewrite=_netease_hash_route),
+    SiteRule(("music.163.com",), path=re.compile(rf"^/{_NETEASE_PAGES}/?$"), keep=_set("id")),
     # ---- 电商 ----
     SiteRule(
         ("item.taobao.com", "detail.tmall.com", "detail.m.tmall.com", "item.m.taobao.com"),

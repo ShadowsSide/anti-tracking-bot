@@ -124,3 +124,62 @@ def test_pipeline_no_resolve_for_normal_link():
     result = run(process_link("https://example.com/?utm_source=a", r))
     assert result.cleaned == "https://example.com/"
     assert requested == []
+
+
+def test_total_timeout_stops_slow_server():
+    # 服务器每 0.2 秒发 1 个字节：单次读超时（1 秒）永远不触发，只有总时限能停下来
+    async def scenario():
+        async def trickle(reader, writer):
+            await reader.read(1000)
+            try:
+                for ch in b"HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\n\r\n":
+                    writer.write(bytes([ch]))
+                    await writer.drain()
+                    await asyncio.sleep(0.2)
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(trickle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        r = Resolver(resolve_all=True, timeout=1.0, total_timeout=0.8, host_validator=allow_all)
+        try:
+            return await asyncio.wait_for(r.resolve(f"http://127.0.0.1:{port}/x"), 5)
+        finally:
+            await r.aclose()
+            server.close()
+
+    result = run(scenario())
+    assert result.error == "请求超时"
+    assert result.url.startswith("http://127.0.0.1:")
+
+
+def test_total_timeout_argument_overrides_default():
+    async def slow(request):
+        await asyncio.sleep(1)
+        return httpx.Response(302, headers={"location": "https://example.com/"})
+
+    r = Resolver(httpx.AsyncClient(transport=httpx.MockTransport(slow)), host_validator=allow_all)
+    result = run(r.resolve("https://bit.ly/a", total_timeout=0.1))
+    assert result.error == "请求超时" and result.url == "https://bit.ly/a"
+
+
+@pytest.mark.parametrize("target", ["javascript:alert(1)", "tg://resolve?domain=x"])
+def test_non_http_redirects_are_not_followed(target):
+    routes = {
+        "https://bit.ly/a": httpx.Response(302, headers={"location": target}),
+        "https://m.tb.cn/h.x": httpx.Response(200, html=f'<meta http-equiv="refresh" content="0; url={target}">'),
+    }
+    r = make_resolver(routes)
+    assert run(r.resolve("https://bit.ly/a")).url == "https://bit.ly/a"
+    assert run(r.resolve("https://m.tb.cn/h.x")).url == "https://m.tb.cn/h.x"
+
+
+def test_unwrapped_short_link_is_expanded():
+    target = "https://www.bilibili.com/video/BV1Nt4y1D7pW/?share_source=copy"
+    requested = []
+    r = make_resolver({"https://b23.tv/abc": httpx.Response(302, headers={"location": target})}, requested)
+    result = run(process_link("https://www.google.com/url?q=https://b23.tv/abc&sa=D", r))
+    assert result.cleaned == "https://www.bilibili.com/video/av626524324/"
+    assert requested == ["https://b23.tv/abc"]

@@ -32,6 +32,8 @@ _HTML_REDIRECT_PATTERNS = (
     re.compile(r"(?:window\.)?location(?:\.href)?\s*=\s*[\"'](https?://[^\"']+)[\"']", re.I),
 )
 
+_HTTP_RE = re.compile(r"^https?://", re.I)
+
 HostValidator = Callable[[str, int], Awaitable[None]]
 
 
@@ -82,11 +84,16 @@ async def default_host_validator(host: str, port: int) -> None:
         _check_ip(ipaddress.ip_address(info[4][0].split("%", 1)[0]))
 
 
+def _http_only(url: str) -> str | None:
+    """下一跳只接受 http(s)：javascript:、tg:// 等不能当作展开结果返回给用户。"""
+    return url if _HTTP_RE.match(url) else None
+
+
 def find_html_redirect(body: str, base_url: str) -> str | None:
     for pattern in _HTML_REDIRECT_PATTERNS:
         m = pattern.search(body)
         if m:
-            return urljoin(base_url, html.unescape(m.group(1)))
+            return _http_only(urljoin(base_url, html.unescape(m.group(1))))
     return None
 
 
@@ -98,6 +105,7 @@ class Resolver:
         resolve_all: bool = False,
         max_redirects: int = 8,
         timeout: float = 8.0,
+        total_timeout: float = 15.0,
         max_body: int = 64 * 1024,
         host_validator: HostValidator = default_host_validator,
     ) -> None:
@@ -109,6 +117,7 @@ class Resolver:
         )
         self.resolve_all = resolve_all
         self.max_redirects = max_redirects
+        self.total_timeout = total_timeout
         self.max_body = max_body
         self._validate = host_validator
 
@@ -119,9 +128,20 @@ class Resolver:
     def should_resolve(self, url: str) -> bool:
         return self.resolve_all or is_short_link(url)
 
-    async def resolve(self, url: str) -> ResolveResult:
+    async def resolve(self, url: str, total_timeout: float | None = None) -> ResolveResult:
+        """展开短链。total_timeout（默认取构造参数）限制整个过程，包括 DNS 解析和所有跳转：
+        httpx 的 timeout 只管单次读写，对方一点点地发数据就能一直拖住。"""
+        state = ResolveResult(url, 0)
+        try:
+            async with asyncio.timeout(total_timeout or self.total_timeout):
+                return await self._resolve(url, state)
+        except TimeoutError:
+            return ResolveResult(state.url, state.redirects, "请求超时")
+
+    async def _resolve(self, url: str, state: ResolveResult) -> ResolveResult:
         current = url
         for redirects in range(self.max_redirects + 1):
+            state.url, state.redirects = current, redirects
             # 默认模式下，一旦跳出短链域名就停止，不去请求最终站点
             if redirects > 0 and not self.should_resolve(current):
                 return ResolveResult(current, redirects)
@@ -151,7 +171,7 @@ class Resolver:
         async with self._client.stream("GET", url) as resp:
             if resp.is_redirect:
                 location = resp.headers.get("location", "").strip()
-                return urljoin(url, location) if location else None
+                return _http_only(urljoin(url, location)) if location else None
             ctype = resp.headers.get("content-type", "")
             if resp.is_success and "html" in ctype and is_short_link(url):
                 body = await self._read_limited(resp)

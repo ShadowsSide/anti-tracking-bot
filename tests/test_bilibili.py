@@ -48,6 +48,11 @@ def test_bv_url_to_av_keeps_query():
         ("https://www.bilibili.com/video/BV1Nt4y1D7pW?p=1", []),
         ("https://x.com/?bvid=BV1Nt4y1D7pW", []),
         ("javascript nav123 cave99", []),
+        # av/cv 至少 4 位数字：视频编码、OpenCV 之类的文字不算
+        ("AV1 编码比 H.265 好", []),
+        ("import cv2", []),
+        ("我是CV1号选手", []),
+        ("av1234", ["https://www.bilibili.com/video/av1234"]),
     ],
 )
 def test_find_bare_ids(text, expected):
