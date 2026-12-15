@@ -41,6 +41,11 @@ log = logging.getLogger(__name__)
 MAX_LINKS = 10
 MAX_MESSAGE_LEN = 4000
 CLEARURLS_REFRESH_SECONDS = 24 * 3600
+# 展开短链的总时限：消息回复 15 秒；inline 查询要在 Telegram 的应答期限内回答，只给 8 秒
+MESSAGE_RESOLVE_TIMEOUT = 15.0
+INLINE_RESOLVE_TIMEOUT = 8.0
+# 同时处理的更新数：一条消息在等慢短链时，不挡住其他用户
+CONCURRENT_UPDATES = 8
 URL_RE = re.compile(r"https?://[^\s<>\"'，。！？、；）】》]+", re.I)
 
 HELP_TEXT = (
@@ -103,8 +108,9 @@ def format_results(results: list[LinkResult]) -> str:
     return text if len(text) <= MAX_MESSAGE_LEN else text[:MAX_MESSAGE_LEN] + "…"
 
 
-async def _process(urls: list[str], context: ContextTypes.DEFAULT_TYPE) -> list[LinkResult]:
-    return await process_links(urls, context.application.bot_data["resolver"])
+async def _process(urls: list[str], context: ContextTypes.DEFAULT_TYPE,
+                   timeout: float = MESSAGE_RESOLVE_TIMEOUT) -> list[LinkResult]:
+    return await process_links(urls, context.application.bot_data["resolver"], timeout)
 
 
 async def _reply(message: Message, urls: list[str], context: ContextTypes.DEFAULT_TYPE,
@@ -153,7 +159,7 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not urls:
         await query.answer([], cache_time=5, is_personal=True)
         return
-    results = await _process(urls, context)
+    results = await _process(urls, context, INLINE_RESOLVE_TIMEOUT)
     articles = [
         InlineQueryResultArticle(
             id=hashlib.sha1(r.cleaned.encode()).hexdigest(),
@@ -243,7 +249,13 @@ def build_application(token: str, api_url: str | None = None) -> Application:
         if resolver:
             await resolver.aclose()
 
-    builder = Application.builder().token(token).post_init(post_init).post_shutdown(post_shutdown)
+    builder = (
+        Application.builder()
+        .token(token)
+        .concurrent_updates(CONCURRENT_UPDATES)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+    )
     if api_url:
         builder = builder.base_url(api_url)
     app = builder.build()

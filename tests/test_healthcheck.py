@@ -32,3 +32,7 @@ def test_custom_api_url():
     app = build_application("123456:FAKE", "http://telegram:8081/bot")
     assert app.bot.base_url == "http://telegram:8081/bot123456:FAKE"
     assert build_application("123456:FAKE").bot.base_url.startswith("https://api.telegram.org/bot")
+
+
+def test_updates_are_processed_concurrently():
+    assert build_application("123456:FAKE").concurrent_updates > 1
