@@ -4,7 +4,7 @@
 
 ```
 输入：https://b23.tv/AbCdEf
-输出：https://www.bilibili.com/video/BV1xx411c7mD/?p=2
+输出：https://www.bilibili.com/video/av2/?p=2
 ```
 
 ## 功能
@@ -103,7 +103,7 @@ cp .env.example .env   # 然后填入 BOT_TOKEN
 | `GROUP_AUTO_CLEAN` | `false` | 群组中自动清理 |
 | `CLEARURLS` | `true` | 用 ClearURLs 规则兜底 |
 | `CLEARURLS_URL` | GitHub 上的 `data.min.json` | 规则下载地址 |
-| `CLEARURLS_CACHE` | `.cache/clearurls.json` | 本地缓存路径 |
+| `CLEARURLS_CACHE` | `.cache/clearurls.json` | 本地缓存路径；Docker 镜像里是 `/home/bot/.cache/clearurls.json`（命名卷），容器根文件系统只读，不要改 |
 | `TELEGRAM_API_URL` | `https://api.telegram.org/bot` | 自建 Bot API 服务器的地址 |
 | `ANTI_TRACKING_BOT_IMAGE` | `ghcr.io/shadowsside/anti-tracking-bot:latest` | Docker Compose 使用的镜像（只在 compose 里用） |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
@@ -115,7 +115,9 @@ cp .env.example .env   # 然后填入 BOT_TOKEN
 - **不改动保留参数的编码**：按原始片段过滤查询串，未删除的参数保持原样。
 - **ClearURLs 规则只在运行时下载**：启动时先读本地缓存，再后台下载，之后每 24 小时刷新；下载失败继续用旧规则。规则库是 LGPL-3.0，不提交进本仓库，也不打包进镜像；如果将来分发包含规则文件的镜像，需附上它的许可证。
 - **自有规则优先**：只要 `rules.py` 里有规则匹配该站点，就不再套用 ClearURLs，避免两套规则互相打架。
-- **日志不记录 token 和用户链接**：已把 httpx 的 INFO 日志调到 WARNING。
+- **日志不记录 token 和用户链接**：每行日志（含异常堆栈）输出前都把 token 替换成 `<BOT_TOKEN>`，`LOG_LEVEL=DEBUG` 时也一样；httpx 的 INFO 日志调到 WARNING。
+- **慢链接不拖住 bot**：展开短链有总时限（消息 15 秒、inline 8 秒，包括 DNS 解析和所有跳转），并且同时处理多条更新，一个慢链接不影响其他用户。
+- **编辑消息不重复回复**：只处理新消息，编辑过的消息不再回复一次。
 
 ## 添加新站点
 
@@ -172,7 +174,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在 GitHub 托管的
 - **测试**：锁文件是否最新、ruff、pytest。
 - **workflow 检查**（[.github/workflows/workflow-lint.yml](.github/workflows/workflow-lint.yml)）：只在改了 `.github/`、`.pre-commit-config.yaml` 或开发依赖时运行。[zizmor](https://docs.zizmor.sh/) 查安全问题（配置 [.github/zizmor.yml](.github/zizmor.yml)，接受 `@v7` 这样的版本标签），actionlint 查语法和 `run:` 脚本。
 - **权限**：workflow 顶层 `permissions: {}`，每个任务写明自己需要的权限；所有 checkout 都不保留 git 凭据（`persist-credentials: false`），没有任务需要用 git 推送。
-- **冒烟测试**：两种架构分别在原生机器上构建镜像，用 [ci/mock_bot_api.py](ci/mock_bot_api.py) 模拟 Telegram，把 bot 真正启动起来，检查启动日志里的版本号、架构和 Python 版本、非 root、健康检查、`docker compose stop` 正常退出、token 不出现在日志里。
+- **冒烟测试**：两种架构分别在原生机器上构建镜像，用 [ci/mock_bot_api.py](ci/mock_bot_api.py) 模拟 Telegram，把 bot 真正启动起来，发一条带追踪参数的链接看它回复的清理结果，再检查启动日志里的版本号、架构和 Python 版本、非 root、健康检查、`docker compose stop` 正常退出、token 不出现在日志里。
 - **发布**：测试和冒烟测试都通过后才发布到 GHCR。推送 `DEV` → `:dev`；推送 `vX.Y.Z` 标签 → `:vX.Y.Z`，正式版（不带 `-`）同时更新 `:latest`，预发布（如 `v0.2.0-rc1`）不动 `latest`。
 - **Docker Hub（可选）**：在仓库 Settings → Secrets and variables → Actions 里添加变量 `DOCKERHUB_USERNAME` 和密钥 `DOCKERHUB_TOKEN` 后，同样的标签也会推送到 `docker.io/<用户名>/anti-tracking-bot`。没设置时不推送。
 - **旧镜像不清理**：公开镜像在 GHCR 上的存储和流量免费，旧版本留着不删。不要在网页上手动删没有标签的版本：多架构镜像的各架构子版本也没有标签，会被误删。

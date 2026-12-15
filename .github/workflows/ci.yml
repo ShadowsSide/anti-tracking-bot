@@ -147,8 +147,9 @@ jobs:
           build-args: |
             ANTI_TRACKING_BOT_VERSION=${{ steps.version.outputs.version }}
             ANTI_TRACKING_BOT_COMMIT=${{ steps.version.outputs.commit }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+          # 只有 DEV 和 PR 用 gha 缓存：v* 标签（正式版）从头构建，不读也不写缓存，不受任何缓存内容影响
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && format('type=gha,scope={0}', matrix.arch) || '' }}
+          cache-to: ${{ !startsWith(github.ref, 'refs/tags/') && format('type=gha,mode=max,scope={0}', matrix.arch) || '' }}
 
       - name: Image architecture is ${{ matrix.arch }}
         run: |
@@ -174,6 +175,18 @@ jobs:
             sleep 1
           done
           echo "bot did not start within 60s"; docker compose logs; exit 1
+
+      # 模拟 API 第一次 getUpdates 发来一条带 utm_source 的链接（ci/mock_bot_api.py），bot 应回复清理后的链接
+      - name: Bot cleans a link sent to it
+        run: |
+          want="mock-bot-api: sendMessage text='https://example.com/?id=1'"
+          for i in $(seq 1 30); do
+            if docker compose logs telegram | grep -qF "$want"; then
+              echo "bot replied after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "bot did not reply with the cleaned link"; docker compose logs; exit 1
 
       - name: Startup log shows the image version
         env:
@@ -245,7 +258,7 @@ jobs:
             ANTI_TRACKING_BOT_COMMIT=${{ steps.version.outputs.commit }}
           provenance: false
           sbom: false
-          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && format('type=gha,scope={0}', matrix.arch) || '' }}
 
       - name: Save digest
         if: github.event_name == 'push'

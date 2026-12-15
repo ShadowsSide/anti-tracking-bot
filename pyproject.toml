@@ -1,6 +1,7 @@
 [project]
 name = "anti-tracking-bot"
-version = "0.1.0"
+# 版本号就是 git 标签（见 README「发版」），这里不写
+dynamic = ["version"]
 description = "Telegram bot that expands short links and strips tracking parameters"
 requires-python = ">=3.14"
 
