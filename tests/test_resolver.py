@@ -174,3 +174,12 @@ def test_non_http_redirects_are_not_followed(target):
     r = make_resolver(routes)
     assert run(r.resolve("https://bit.ly/a")).url == "https://bit.ly/a"
     assert run(r.resolve("https://m.tb.cn/h.x")).url == "https://m.tb.cn/h.x"
+
+
+def test_unwrapped_short_link_is_expanded():
+    target = "https://www.bilibili.com/video/BV1Nt4y1D7pW/?share_source=copy"
+    requested = []
+    r = make_resolver({"https://b23.tv/abc": httpx.Response(302, headers={"location": target})}, requested)
+    result = run(process_link("https://www.google.com/url?q=https://b23.tv/abc&sa=D", r))
+    assert result.cleaned == "https://www.bilibili.com/video/av626524324/"
+    assert requested == ["https://b23.tv/abc"]

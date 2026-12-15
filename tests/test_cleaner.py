@@ -100,3 +100,24 @@ def test_idempotent():
 def test_idempotent_xiaoheihe():
     once = clean_url("https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_src=YXBwX3NoYXJl&link_id=57b172affdbc")
     assert clean_url(once) == once
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        # 片段开头的 ? 保留
+        ("https://example.com/a#?a=1&utm_source=x", "https://example.com/a#?a=1"),
+        ("https://example.com/a#?utm_source=x", "https://example.com/a"),
+        # 网易云网页版的 #/ 路由：只保留 id
+        ("https://music.163.com/#/song?id=1&userid=2", "https://music.163.com/#/song?id=1"),
+        ("https://music.163.com/#/playlist?userid=2&id=9", "https://music.163.com/#/playlist?id=9"),
+        ("https://music.163.com/song?id=1&userid=2", "https://music.163.com/song?id=1"),
+        # B 站播放进度保留
+        (
+            "https://www.bilibili.com/video/BV1xx411c7mD/?start_progress=1000&share_source=x",
+            "https://www.bilibili.com/video/BV1xx411c7mD/?start_progress=1000",
+        ),
+    ],
+)
+def test_clean_url_fragments_and_progress(raw, expected):
+    assert clean_url(raw) == expected

@@ -330,18 +330,28 @@ def build_application(token: str, api_url: str | None = None) -> Application:
     return app
 
 
+class RedactingFormatter(logging.Formatter):
+    """把格式化后的整行日志（含异常堆栈）里的 token 换掉。
+    python-telegram-bot 在 DEBUG 级别会打印带 token 的 Bot API 地址。"""
+
+    def __init__(self, fmt: str, secret: str) -> None:
+        super().__init__(fmt)
+        self._secret = secret
+
+    def format(self, record: logging.LogRecord) -> str:
+        return super().format(record).replace(self._secret, "<BOT_TOKEN>")
+
+
 def main() -> None:
     load_dotenv()
-    logging.basicConfig(
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-    )
-    # httpx 的 INFO 日志会打印带 bot token 的请求地址
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-
     token = os.environ.get("BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("请在环境变量或 .env 中设置 BOT_TOKEN")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper())
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s", token))
+    # httpx 的 INFO 日志会打印请求地址（含 token）；格式化时也会替换，这里再少打一些无用日志
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     api_url = os.environ.get("TELEGRAM_API_URL", "").strip() or None
     log.info("anti-tracking-bot %s starting", version_string())
     build_application(token, api_url).run_polling(allowed_updates=ALLOWED_UPDATES)
