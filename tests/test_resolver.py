@@ -1,12 +1,14 @@
 import asyncio
+import time
 
 import httpx
 import pytest
 
-from anti_tracking_bot.pipeline import process_link
+from anti_tracking_bot.pipeline import process_link, process_links
 from anti_tracking_bot.resolver import (
     BlockedHostError,
     Resolver,
+    _new_client,
     default_host_validator,
     find_html_redirect,
     is_short_link,
@@ -100,14 +102,16 @@ def test_timeout_reports_error():
     assert result.error == "请求超时" and result.url == "https://bit.ly/a"
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1",
+                                  "::127.0.0.1", "64:ff9b::7f00:1", "224.0.0.1", "ff02::1"])
 def test_default_validator_blocks_private(host):
     with pytest.raises(BlockedHostError):
         run(default_host_validator(host, 443))
 
 
-def test_default_validator_allows_public_ip():
-    run(default_host_validator("1.1.1.1", 443))
+@pytest.mark.parametrize("host", ["1.1.1.1", "2606:4700:4700::1111", "64:ff9b::101:101"])
+def test_default_validator_allows_public_ip(host):
+    run(default_host_validator(host, 443))
 
 
 def test_pipeline_end_to_end():
@@ -183,3 +187,82 @@ def test_unwrapped_short_link_is_expanded():
     result = run(process_link("https://www.google.com/url?q=https://b23.tv/abc&sa=D", r))
     assert result.cleaned == "https://www.bilibili.com/video/av626524324/"
     assert requested == ["https://b23.tv/abc"]
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("""<meta http-equiv="refresh" content="0;url='https://a.com/x'">""", "https://a.com/x"),
+        ('<meta content="0;url=https://a.com/x" http-equiv="refresh">', "https://a.com/x"),
+        ("<META HTTP-EQUIV=Refresh CONTENT='0.5; URL=/x'>", "https://s.id/x"),
+        ('<script>location.replace("/x")</script>', "https://s.id/x"),
+        (r'<script>location.replace("https:\/\/a.com\/x")</script>', "https://a.com/x"),
+        ('<script>window.location.href = "https://a.com/x"</script>', "https://a.com/x"),
+        ('<meta http-equiv="content-type" content="0;url=https://a.com/x">', None),
+        ('<script>var a = "/x"; nav.location = "home"</script>', None),
+    ],
+)
+def test_html_redirect_variants(body, expected):
+    assert find_html_redirect(body, "https://s.id/q") == expected
+
+
+@pytest.mark.parametrize(
+    "piece",
+    ["<meta http-equiv=refresh ", "<meta", "<meta " + "a" * 1900 + ">", "<meta content=" + " " * 1900 + ">",
+     'location="https://x', "location" + " " * 500, "var ", 'content="', "<meta content='" + "1" * 1900 + "'>"],
+)
+def test_html_redirect_search_is_fast_on_hostile_pages(piece):
+    # 正则运行时事件循环停着，总时限也打断不了；原来 20 KB 就要十几秒
+    body = (piece * (64 * 1024 // len(piece) + 1))[: 64 * 1024]
+    start = time.perf_counter()
+    find_html_redirect(body, "https://s.id/q")
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("status", [200, 403, 404, 500])
+def test_short_link_without_redirect_is_an_error(status):
+    r = make_resolver({"https://bit.ly/a": httpx.Response(status, html="x")})
+    result = run(r.resolve("https://bit.ly/a"))
+    assert result.url == "https://bit.ly/a" and str(status) in result.error
+
+
+def test_strange_charset_does_not_break_other_links():
+    response = httpx.Response(200, content=b"<html>", headers={"content-type": "text/html; charset=hex"})
+    results = run(process_links(["https://s.id/a", "https://example.com/?utm_source=1"],
+                                make_resolver({"https://s.id/a": response})))
+    assert results[0].error and results[1].cleaned == "https://example.com/"
+
+
+def test_unexpected_error_only_affects_its_own_link():
+    class Broken(Resolver):
+        async def resolve(self, url, total_timeout=None):
+            raise RuntimeError("bug")
+
+    results = run(process_links(["https://bit.ly/a", "https://example.com/?utm_source=1"], Broken()))
+    assert results[0].error and results[0].cleaned == "https://bit.ly/a"
+    assert results[1].cleaned == "https://example.com/" and results[1].error is None
+
+
+def test_cookies_are_not_kept_between_users():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("cookie"))
+        return httpx.Response(302, headers={"location": "https://example.com/", "set-cookie": "uid=a; Path=/"})
+
+    async def scenario():
+        async with _new_client(1.0, httpx.MockTransport(handler)) as client:
+            r = Resolver(client, host_validator=allow_all)
+            await r.resolve("https://bit.ly/a")
+            await r.resolve("https://bit.ly/b")
+
+    run(scenario())
+    assert seen == [None, None]
+
+
+def test_resolve_all_requests_the_cleaned_link():
+    requested = []
+    r = make_resolver({"https://example.com/?id=1": httpx.Response(200)}, requested, resolve_all=True)
+    result = run(process_link("https://example.com/?utm_source=x&id=1", r))
+    assert requested == ["https://example.com/?id=1"]
+    assert result.cleaned == "https://example.com/?id=1" and result.error is None

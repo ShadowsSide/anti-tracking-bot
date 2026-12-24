@@ -119,7 +119,7 @@ def _bilibili_app_download(parts: SplitResult) -> str | None:
     return None
 
 
-_NETEASE_PAGES = r"(?:m/)?(?:song|playlist|album|artist|mv|dj|program|video)"
+_NETEASE_PAGES = r"(?:m/)?(?:song|playlist|album|artist|mv|djradio|dj|program|video)"
 _NETEASE_HASH_ROUTE = re.compile(rf"^(/{_NETEASE_PAGES}/?)\?(.*)$")
 
 
@@ -140,6 +140,7 @@ AMAZON_DOMAINS = (
     "amazon.co.jp", "amazon.ca", "amazon.com.au", "amazon.in", "amazon.cn",
     "amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl",
     "amazon.sg", "amazon.ae", "amazon.sa", "amazon.com.tr", "amazon.com.be",
+    "amazon.eg", "amazon.ie", "amazon.co.za", "amzn.com",
 )
 
 SITE_RULES = (
@@ -175,7 +176,7 @@ SITE_RULES = (
     # ---- YouTube ----
     SiteRule(
         ("youtube.com", "youtu.be", "youtube-nocookie.com"),
-        remove=_set("si", "feature", "pp", "ab_channel", "kw", "source_ve_path",
+        remove=_set("si", "is", "feature", "pp", "ab_channel", "kw", "source_ve_path",
                     "embeds_referring_euri", "embeds_referring_origin"),
     ),
     # ---- X / Twitter ----
@@ -184,7 +185,9 @@ SITE_RULES = (
         remove=_set("s", "t", "ref_src", "ref_url", "src"),
     ),
     # ---- Instagram / Threads / Facebook ----
-    SiteRule(("instagram.com", "threads.net", "threads.com"), remove=_set("img_index")),
+    # Instagram 没有额外要删的参数（igsh 等在全局表里），列在这里就不走兜底规则；img_index 是第几张图，保留
+    SiteRule(("instagram.com",)),
+    SiteRule(("threads.net", "threads.com"), remove=_set("xmt", "slof")),
     SiteRule(
         ("facebook.com",),
         remove=_set("mibextid", "rdid", "share_url", "sfnsn", "__cft__[0]", "__tn__",

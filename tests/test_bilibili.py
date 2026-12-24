@@ -52,6 +52,7 @@ def test_bv_url_to_av_keeps_query():
         ("AV1 编码比 H.265 好", []),
         ("import cv2", []),
         ("我是CV1号选手", []),
+        ("av１２３４５", []),
         ("av1234", ["https://www.bilibili.com/video/av1234"]),
     ],
 )

@@ -21,7 +21,7 @@ _NOT_IN_URL = r"(?<![A-Za-z0-9_/=.&?#%-])"
 _QUERY = r"(?:/?\?([A-Za-z0-9_=&%.-]*))?"
 # av/cv 号至少 4 位数字：避免把"AV1 编码"、"import cv2"、"CV1号"这类文字当成编号
 BARE_ID_RE = re.compile(
-    rf"{_NOT_IN_URL}(?:(?P<bv>BV1[{_BV_CHARS}]{{9}})|(?P<av>[aA][vV]\d{{4,20}})|(?P<cv>[cC][vV]\d{{4,20}}))"
+    rf"{_NOT_IN_URL}(?:(?P<bv>BV1[{_BV_CHARS}]{{9}})|(?P<av>[aA][vV][0-9]{{4,20}})|(?P<cv>[cC][vV][0-9]{{4,20}}))"
     rf"(?![{_BV_CHARS}\d]){_QUERY}"
 )
 

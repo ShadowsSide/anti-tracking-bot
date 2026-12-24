@@ -58,6 +58,7 @@ docker compose logs -f bot
 - ClearURLs 规则缓存放在命名卷 `clearurls-cache`，重建容器不会丢。
 - 容器以非 root 用户运行，根文件系统只读，去掉了所有 Linux capabilities；bot 只发出站请求，不需要映射端口。
 - 镜像带健康检查：bot 每 30 秒更新一次心跳文件，超过 120 秒没更新时 `docker compose ps` 显示 `unhealthy`。Docker 只标记状态，不会自动重启。
+- token 被撤销或重置后，bot 会在约 30 秒内以非 0 状态退出并在日志里写明原因，容器随之反复重启，换好 token 就恢复。
 - 日志按 10 MB × 3 个文件轮转。
 
 ### 升级
@@ -92,31 +93,32 @@ cp .env.example .env   # 然后填入 BOT_TOKEN
 
 1. `/newbot` 创建 bot，拿到 token。
 2. 想用 inline 模式：`/setinline` 开启。
-3. 想在群里自动清理：`/setprivacy` → Disable，并在 `.env` 设置 `GROUP_AUTO_CLEAN=true`（只在发现追踪参数时才回复，不刷屏）。
+3. 想在群里自动清理：`/setprivacy` → Disable，并在 `.env` 设置 `GROUP_AUTO_CLEAN=true`（只在删掉了追踪参数或展开了短链时才回复；单纯把 BV 号转成 av 号不回复）。
 
 ## 配置
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `BOT_TOKEN` | — | 必填 |
-| `RESOLVE_ALL` | `false` | `true` 时对所有链接都跟随重定向，而不只是已知短链域名 |
+| `RESOLVE_ALL` | `false` | `true` 时对所有链接都跟随重定向，而不只是已知短链域名。会先清理参数再请求；需要登录的页面可能变成登录页的地址 |
 | `GROUP_AUTO_CLEAN` | `false` | 群组中自动清理 |
 | `CLEARURLS` | `true` | 用 ClearURLs 规则兜底 |
 | `CLEARURLS_URL` | GitHub 上的 `data.min.json` | 规则下载地址 |
 | `CLEARURLS_CACHE` | `.cache/clearurls.json` | 本地缓存路径；Docker 镜像里是 `/home/bot/.cache/clearurls.json`（命名卷），容器根文件系统只读，不要改 |
 | `TELEGRAM_API_URL` | `https://api.telegram.org/bot` | 自建 Bot API 服务器的地址 |
 | `ANTI_TRACKING_BOT_IMAGE` | `ghcr.io/shadowsside/anti-tracking-bot:latest` | Docker Compose 使用的镜像（只在 compose 里用） |
-| `LOG_LEVEL` | `INFO` | 日志级别 |
+| `LOG_LEVEL` | `INFO` | 日志级别：`DEBUG`、`INFO`、`WARNING`、`ERROR` |
 
 ## 设计要点
 
 - **只请求短链域名**：默认模式下，一旦跳转目标离开短链域名就停止，不会去请求最终站点（更快，也不会把访问记录送给目标网站）。
 - **防 SSRF**：手动逐跳跟随重定向，每一跳都检查目标主机是否解析到内网/回环/保留地址。注意：校验与实际连接之间各自做一次 DNS 解析，理论上存在 DNS rebinding 窗口；默认只请求知名短链域名时风险很低，开启 `RESOLVE_ALL` 时请留意。
 - **不改动保留参数的编码**：按原始片段过滤查询串，未删除的参数保持原样。
-- **ClearURLs 规则只在运行时下载**：启动时先读本地缓存，再后台下载，之后每 24 小时刷新；下载失败继续用旧规则。规则库是 LGPL-3.0，不提交进本仓库，也不打包进镜像；如果将来分发包含规则文件的镜像，需附上它的许可证。
+- **ClearURLs 规则只在运行时下载**：启动时先读本地缓存，再后台下载，之后每 24 小时刷新；下载失败继续用旧规则，10 分钟后再试。规则库是 LGPL-3.0，不提交进本仓库，也不打包进镜像；如果将来分发包含规则文件的镜像，需附上它的许可证。
 - **自有规则优先**：只要 `rules.py` 里有规则匹配该站点，就不再套用 ClearURLs，避免两套规则互相打架。
-- **日志不记录 token 和用户链接**：每行日志（含异常堆栈）输出前都把 token 替换成 `<BOT_TOKEN>`，`LOG_LEVEL=DEBUG` 时也一样；httpx 的 INFO 日志调到 WARNING。
-- **慢链接不拖住 bot**：展开短链有总时限（消息 15 秒、inline 8 秒，包括 DNS 解析和所有跳转），并且同时处理多条更新，一个慢链接不影响其他用户。
+- **日志不记录 token 和用户链接**：每行日志（含异常堆栈）输出前都把 token 替换成 `<BOT_TOKEN>`，`LOG_LEVEL=DEBUG` 时也一样；httpx 的 INFO 日志调到 WARNING，python-telegram-bot 和 httpcore 不输出 DEBUG 日志（里面有整条消息和跳转地址）。
+- **不留 Cookie**：所有用户共用一个 HTTP 客户端，但不保存任何 Cookie，短链网站无法用它把不同用户的访问关联起来。
+- **慢链接不拖住 bot**：展开短链有总时限（消息 15 秒、inline 8 秒，包括 DNS 解析和所有跳转），并且同时处理多条更新（总共 32 条，每个用户 3 条），一个人连发慢链接只排自己的队。
 - **编辑消息不重复回复**：只处理新消息，编辑过的消息不再回复一次。
 
 ## 添加新站点

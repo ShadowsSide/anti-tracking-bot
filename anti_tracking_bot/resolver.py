@@ -8,6 +8,7 @@ import re
 import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -22,14 +23,17 @@ USER_AGENT = (
 )
 
 # 部分短链（如淘宝 m.tb.cn）不返回 3xx，而是在 HTML/JS 里跳转
-_HTML_REDIRECT_PATTERNS = (
-    re.compile(
-        r"<meta[^>]+http-equiv=[\"']?refresh[\"']?[^>]*content=[\"']?\s*\d+\s*;\s*url=([^\"'>\s]+)",
-        re.I,
-    ),
-    re.compile(r"\bvar\s+url\s*=\s*[\"'](https?://[^\"']+)[\"']", re.I),
-    re.compile(r"location\.replace\(\s*[\"'](https?://[^\"']+)[\"']", re.I),
-    re.compile(r"(?:window\.)?location(?:\.href)?\s*=\s*[\"'](https?://[^\"']+)[\"']", re.I),
+# 网页内容由对方控制，正则运行时整个事件循环都停着：下面的写法都保证耗时随长度线性增长。
+# 标签里不允许出现 <，并限制长度，避免一长串 <meta 反复回溯
+_META_TAG_RE = re.compile(r"<meta\b([^<>]{0,2000})>", re.I)
+_ATTR_RE = re.compile(r"(?<![\w-])(http-equiv|content)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"']+))", re.I)
+_REFRESH_RE = re.compile(r"[\d.]+\s*[;,]\s*url\s*=\s*[\"']?([^\"'\s]+)", re.I)
+# JS 字符串里的斜杠可能写成 \/
+_JS_URL = r"https?:\\?/\\?/[^\"']+"
+_JS_REDIRECT_PATTERNS = (
+    re.compile(rf"\bvar\s+url\s*=\s*[\"']({_JS_URL})[\"']", re.I),
+    re.compile(rf"location\.(?:replace|assign)\(\s*[\"']({_JS_URL}|\\?/[^\"']+)[\"']", re.I),
+    re.compile(rf"location(?:\.href)?\s*=\s*[\"']({_JS_URL})[\"']", re.I),
 )
 
 _HTTP_RE = re.compile(r"^https?://", re.I)
@@ -39,6 +43,10 @@ HostValidator = Callable[[str, int], Awaitable[None]]
 
 class BlockedHostError(Exception):
     """目标主机解析到内网/保留地址，拒绝请求（防 SSRF）。"""
+
+
+class NoRedirectError(Exception):
+    """短链没有给出跳转地址（已失效、被拦截等）。"""
 
 
 @dataclass
@@ -63,10 +71,18 @@ def is_short_link(url: str) -> bool:
     )
 
 
-def _check_ip(ip: ipaddress._BaseAddress) -> None:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    if not ip.is_global:
+# 后 32 位是 IPv4 地址的 IPv6 网段：NAT64（只有 IPv6 的服务器用它访问 IPv4 网站，不能整段拒绝）、IPv4 兼容地址
+_EMBEDDED_IPV4_NETS = (ipaddress.IPv6Network("64:ff9b::/96"), ipaddress.IPv6Network("::/96"))
+
+
+def _check_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif any(ip in net for net in _EMBEDDED_IPV4_NETS):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    # 组播地址的 is_global 可能为真
+    if not ip.is_global or ip.is_multicast:
         raise BlockedHostError(str(ip))
 
 
@@ -90,11 +106,30 @@ def _http_only(url: str) -> str | None:
 
 
 def find_html_redirect(body: str, base_url: str) -> str | None:
-    for pattern in _HTML_REDIRECT_PATTERNS:
+    for tag in _META_TAG_RE.finditer(body):
+        attrs = {m[1].lower(): html.unescape(m[2] or m[3] or m[4] or "") for m in _ATTR_RE.finditer(tag[1])}
+        if attrs.get("http-equiv", "").strip().lower() == "refresh":
+            m = _REFRESH_RE.match(attrs.get("content", "").strip())
+            if m:
+                return _http_only(urljoin(base_url, m[1]))
+    for pattern in _JS_REDIRECT_PATTERNS:
         m = pattern.search(body)
         if m:
-            return _http_only(urljoin(base_url, html.unescape(m.group(1))))
+            return _http_only(urljoin(base_url, html.unescape(m[1].replace("\\/", "/"))))
     return None
+
+
+def _new_client(timeout: float, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        headers={"User-Agent": USER_AGENT, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
+        # 所有用户共用这个客户端：不收任何 Cookie，免得短链网站把不同用户的访问关联起来
+        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+        # 默认只有 100 个连接，多条消息同时展开时会互相等
+        limits=httpx.Limits(max_connections=400, max_keepalive_connections=20),
+        transport=transport,
+    )
 
 
 class Resolver:
@@ -110,11 +145,7 @@ class Resolver:
         host_validator: HostValidator = default_host_validator,
     ) -> None:
         self._own_client = client is None
-        self._client = client or httpx.AsyncClient(
-            timeout=timeout,
-            follow_redirects=False,
-            headers={"User-Agent": USER_AGENT, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
-        )
+        self._client = client or _new_client(timeout)
         self.resolve_all = resolve_all
         self.max_redirects = max_redirects
         self.total_timeout = total_timeout
@@ -151,8 +182,10 @@ class Resolver:
                 return ResolveResult(current, redirects, "目标地址为内网或保留地址，已拒绝")
             except httpx.TimeoutException:
                 return ResolveResult(current, redirects, "请求超时")
+            except NoRedirectError as e:
+                return ResolveResult(current, redirects, str(e))
             except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as e:
-                log.debug("resolve failed: %r", e)
+                log.debug("resolve failed: %s", type(e).__name__)  # 异常内容可能带用户的链接
                 return ResolveResult(current, redirects, "请求失败")
             if not next_url or next_url == current:
                 return ResolveResult(current, redirects)
@@ -160,7 +193,7 @@ class Resolver:
         return ResolveResult(current, self.max_redirects, "跳转次数过多")
 
     async def _step(self, url: str) -> str | None:
-        """请求一次，返回下一跳地址；没有下一跳返回 None。"""
+        """请求一次，返回下一跳地址；没有下一跳返回 None，短链没有下一跳则抛 NoRedirectError。"""
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         if scheme not in ("http", "https") or not parts.hostname:
@@ -168,15 +201,16 @@ class Resolver:
         port = parts.port or (443 if scheme == "https" else 80)
         await self._validate(parts.hostname, port)
 
+        next_url = None
         async with self._client.stream("GET", url) as resp:
             if resp.is_redirect:
                 location = resp.headers.get("location", "").strip()
-                return _http_only(urljoin(url, location)) if location else None
-            ctype = resp.headers.get("content-type", "")
-            if resp.is_success and "html" in ctype and is_short_link(url):
-                body = await self._read_limited(resp)
-                return find_html_redirect(body, url)
-        return None
+                next_url = _http_only(urljoin(url, location)) if location else None
+            elif resp.is_success and "html" in resp.headers.get("content-type", "") and is_short_link(url):
+                next_url = find_html_redirect(await self._read_limited(resp), url)
+        if (not next_url or next_url == url) and is_short_link(url):
+            raise NoRedirectError(f"没有找到跳转地址，HTTP {resp.status_code}")
+        return next_url
 
     async def _read_limited(self, resp: httpx.Response) -> str:
         chunks, size = [], 0
@@ -186,4 +220,7 @@ class Resolver:
             if size >= self.max_body:
                 break
         data = b"".join(chunks)[: self.max_body]
-        return data.decode(resp.encoding or "utf-8", errors="replace")
+        try:
+            return data.decode(resp.encoding or "utf-8", errors="replace")
+        except LookupError:  # 对方声明了 hex、rot13 这类不是文字编码的 charset
+            return data.decode("utf-8", errors="replace")
