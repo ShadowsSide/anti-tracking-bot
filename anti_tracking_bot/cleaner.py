@@ -66,6 +66,20 @@ def _clean_fragment(fragment: str) -> str:
     return prefix + cleaned if cleaned else ""
 
 
+def same_link(a: str, b: str) -> bool:
+    """两个链接是否只差写法：大小写、http/https、末尾的 / 和多余的 ? # &。"""
+    return _comparison_key(a) == _comparison_key(b)
+
+
+def _comparison_key(url: str) -> tuple:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return (url,)
+    query, fragment = ("&".join(p for p in part.split("&") if p) for part in (parts.query, parts.fragment))
+    return (parts.netloc.lower(), parts.path.rstrip("/"), query, fragment)
+
+
 def clean_url(url: str) -> str:
     """返回去除追踪参数后的 URL。非 http(s) 链接原样返回。"""
     return _clean(normalize_url(url), 0)

@@ -10,6 +10,8 @@ COPY requirements.txt .
 # requirements.txt 是带哈希的锁文件，--require-hashes 拒绝任何未登记的包
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY anti_tracking_bot ./anti_tracking_bot
+# 移植的代码按 MIT 许可证要求附带声明
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
 
 # 预先建好缓存目录并交给 bot 用户，挂载命名卷时会继承这个属主
 RUN useradd -m bot && mkdir -p /home/bot/.cache && chown bot:bot /home/bot/.cache

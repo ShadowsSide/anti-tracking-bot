@@ -1,3 +1,5 @@
+import pytest
+
 from anti_tracking_bot.bot import extract_urls_from_text, format_results
 from anti_tracking_bot.pipeline import LinkResult
 
@@ -55,6 +57,22 @@ def test_extract_urls_from_text_trims_trailing_punctuation():
         "https://bit.ly/x",
         "https://en.wikipedia.org/wiki/Foo_(bar)",
     ]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("https://b23.tv/abc看这个", ["https://b23.tv/abc"]),
+        ("https://b23.tv/abc（推荐）", ["https://b23.tv/abc"]),
+        ("https://b23.tv/abc：好看", ["https://b23.tv/abc"]),
+        ("看b23.tv/abc", ["b23.tv/abc"]),
+        ("https://zh.wikipedia.org/wiki/中文", ["https://zh.wikipedia.org/wiki/中文"]),
+        ("https://b23.tv/a https://a.com/?u=b23.tv/b", ["https://b23.tv/a", "https://a.com/?u=b23.tv/b"]),
+        ("a@b.com/x tg://b23.tv/x hello.txt 1.5/2", []),
+    ],
+)
+def test_extract_urls_from_inline_text(text, expected):
+    assert extract_urls_from_text(text) == expected
 
 
 def test_format_results_truncates_on_line_boundary():

@@ -26,6 +26,10 @@ from anti_tracking_bot.cleaner import clean_url
         ("https://youtu.be/dQw4w9WgXcQ?si=abcdef&t=42", "https://youtu.be/dQw4w9WgXcQ?t=42"),
         ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygU&feature=share", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
         ("https://x.com/user/status/123?s=46&t=AbCdEf", "https://x.com/user/status/123"),
+        ("https://youtu.be/dQw4w9WgXcQ?is=abcdef", "https://youtu.be/dQw4w9WgXcQ"),
+        # Instagram 的 img_index 是第几张图，保留；Threads
+        ("https://www.instagram.com/p/x/?img_index=3&igsh=a", "https://www.instagram.com/p/x/?img_index=3"),
+        ("https://www.threads.com/@a/post/1?xmt=AQ&slof=1", "https://www.threads.com/@a/post/1"),
         # 抖音 / TikTok
         (
             "https://www.iesdouyin.com/share/video/7300000000000000000/?region=CN&mid=1&u_code=x",
@@ -73,6 +77,8 @@ from anti_tracking_bot.cleaner import clean_url
             "https://www.amazon.com/Some-Product-Name/dp/B08N5WRWNW/ref=sr_1_1?crid=X&keywords=y",
             "https://www.amazon.com/dp/B08N5WRWNW",
         ),
+        ("https://www.amazon.eg/x/dp/B08N5WRWNW?tag=y", "https://www.amazon.eg/dp/B08N5WRWNW"),
+        ("https://amzn.com/dp/B08N5WRWNW?tag=y", "https://amzn.com/dp/B08N5WRWNW"),
         # 微信
         (
             "https://mp.weixin.qq.com/s?__biz=MzA&mid=1&idx=1&sn=abc&chksm=zz&scene=21",
@@ -112,6 +118,7 @@ def test_idempotent_xiaoheihe():
         ("https://music.163.com/#/song?id=1&userid=2", "https://music.163.com/#/song?id=1"),
         ("https://music.163.com/#/playlist?userid=2&id=9", "https://music.163.com/#/playlist?id=9"),
         ("https://music.163.com/song?id=1&userid=2", "https://music.163.com/song?id=1"),
+        ("https://music.163.com/#/djradio?id=1&userid=2", "https://music.163.com/#/djradio?id=1"),
         # B 站播放进度保留
         (
             "https://www.bilibili.com/video/BV1xx411c7mD/?start_progress=1000&share_source=x",
