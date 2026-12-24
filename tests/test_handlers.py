@@ -83,7 +83,7 @@ def test_skipped_note_survives_truncation():
 
 
 @pytest.mark.parametrize(
-    "url", [BV, BV + "/?p=2", "https://example.com/a?", "https://example.com/#", "https://example.com/a?x=1&",
+    "url", [BV, BV + "/?p=2", AV + "?p=1", "https://example.com/a?", "https://example.com/#", "https://example.com/a?x=1&",
             "https://bit.ly/gone"],
 )
 def test_group_stays_silent_without_tracking(replies, url):

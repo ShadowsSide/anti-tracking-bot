@@ -5,7 +5,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .bilibili import bv_url_to_av
+from .bilibili import canonical_video_url
 from .cleaner import clean_url, normalize_url, same_link
 from .resolver import Resolver, is_short_link
 
@@ -18,7 +18,7 @@ class LinkResult:
     cleaned: str
     expanded: bool
     error: str | None = None
-    # 真的删了参数、解了跳转页或展开了短链；只有 BV 转 av、去掉多余的 ? 等写法变化时为 False
+    # 真的删了参数、解了跳转页或展开了短链；只有 BV 转 av、去掉 p=1、去掉多余的 ? 等写法变化时为 False
     tracking_removed: bool = False
 
     @property
@@ -44,9 +44,9 @@ async def process_link(raw: str, resolver: Resolver, timeout: float | None = Non
         result = await resolver.resolve(cleaned, max(deadline - loop.time(), 0.1))
         resolved, error = result.url, result.error
         cleaned = clean_url(resolved)
-    # 哔哩哔哩视频统一输出 av 号链接
+    # 哔哩哔哩视频统一输出不带 p=1 的 av 号链接
     return LinkResult(
-        raw, bv_url_to_av(cleaned), resolved != start, error, tracking_removed=not same_link(cleaned, url),
+        raw, canonical_video_url(cleaned), resolved != start, error, tracking_removed=not same_link(cleaned, url),
     )
 
 
