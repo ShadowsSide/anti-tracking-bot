@@ -55,8 +55,8 @@ def find_bare_ids(text: str) -> list[str]:
     return urls
 
 
-def bv_url_to_av(url: str) -> str:
-    """把 bilibili.com/video/BV... 改写为 /video/av...，其他链接原样返回。"""
+def canonical_video_url(url: str) -> str:
+    """统一 bilibili.com/video/ 链接的写法：BV 号改成 av 号，去掉 p=1（默认就是第 1 P）。其他链接原样返回。"""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -64,8 +64,10 @@ def bv_url_to_av(url: str) -> str:
     host = (parts.hostname or "").lower()
     if not (host == "bilibili.com" or host.endswith(".bilibili.com")):
         return url
-    m = _VIDEO_PATH_RE.match(parts.path)
-    if not m:
+    if not parts.path.startswith("/video/"):
         return url
-    path = f"/video/av{bv2av(m.group(1))}{m.group(2)}"
-    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+    path = parts.path
+    if m := _VIDEO_PATH_RE.match(path):
+        path = f"/video/av{bv2av(m.group(1))}{m.group(2)}"
+    query = "&".join(pair for pair in parts.query.split("&") if pair != "p=1")
+    return urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))

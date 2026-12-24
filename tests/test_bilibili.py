@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from anti_tracking_bot.bilibili import bv2av, bv_url_to_av, find_bare_ids
+from anti_tracking_bot.bilibili import bv2av, canonical_video_url, find_bare_ids
 from anti_tracking_bot.cleaner import clean_url
 from anti_tracking_bot.pipeline import process_link
 from anti_tracking_bot.resolver import Resolver, is_short_link
@@ -24,13 +24,28 @@ def test_bv2av_rejects_invalid(bad):
         bv2av(bad)
 
 
+@pytest.mark.parametrize(
+    "query, expected",
+    [("?p=1", ""), ("?p=2", "?p=2"), ("?p=10", "?p=10"), ("?p=1&t=30", "?t=30"), ("?t=1", "?t=1")],
+)
+@pytest.mark.parametrize("video", ["BV1Nt4y1D7pW", "av626524324"])
+def test_default_part_is_dropped(video, query, expected):
+    base = "https://www.bilibili.com/video/"
+    assert canonical_video_url(f"{base}{video}/{query}") == f"{base}av626524324/{expected}"
+
+
+def test_p1_is_kept_outside_bilibili_videos():
+    for url in ("https://example.com/video/x?p=1", "https://www.bilibili.com/read/cv123?p=1"):
+        assert canonical_video_url(url) == url
+
+
 def test_bv_url_to_av_keeps_query():
     assert (
-        bv_url_to_av("https://www.bilibili.com/video/BV11UBfBMEfQ/?p=2")
+        canonical_video_url("https://www.bilibili.com/video/BV11UBfBMEfQ/?p=2")
         == "https://www.bilibili.com/video/av115938833733639/?p=2"
     )
-    assert bv_url_to_av("https://example.com/video/BV11UBfBMEfQ") == "https://example.com/video/BV11UBfBMEfQ"
-    assert bv_url_to_av("https://www.bilibili.com/read/cv123") == "https://www.bilibili.com/read/cv123"
+    assert canonical_video_url("https://example.com/video/BV11UBfBMEfQ") == "https://example.com/video/BV11UBfBMEfQ"
+    assert canonical_video_url("https://www.bilibili.com/read/cv123") == "https://www.bilibili.com/read/cv123"
 
 
 @pytest.mark.parametrize(
